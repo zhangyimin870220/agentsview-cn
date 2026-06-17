@@ -327,11 +327,11 @@ func ParseReasonixSession(path, project, machine string) (*ParsedSession, []Pars
 
 		switch role {
 		case "system":
-			// System messages are skipped (not counted as user/assistant).
-			// But we extract cwd from the first system message if possible.
+			// Extracted cwd if possible from first system message
 			if cwd == "" {
-				// Reasonix doesn't store cwd in a dedicated field,
-				// but project info comes from the directory layout.
+				if c := root.Get("cwd").Str; c != "" {
+					cwd = c
+				}
 			}
 		case "user":
 			content := root.Get("content").Str
@@ -350,6 +350,28 @@ func ParseReasonixSession(path, project, machine string) (*ParsedSession, []Pars
 			})
 			ordinal++
 			realUserCount++
+		case "tool":
+			// Reasonix tool results: {"role":"tool","content":"...","tool_call_id":"...","name":"..."}
+			callID := root.Get("tool_call_id").Str
+			_ = root.Get("name").Str // toolName — reserved for future use
+			output := root.Get("content").Str
+			if callID == "" {
+				continue
+			}
+			contentLen := len(output)
+			messages = append(messages, ParsedMessage{
+				Ordinal:       ordinal,
+				Role:          RoleUser,
+				Timestamp:     startedAt,
+				ContentLength: contentLen,
+				Content:       output,
+				ToolResults: []ParsedToolResult{{
+					ToolUseID:     callID,
+					ContentLength: contentLen,
+					ContentRaw:    reasonixToolResultRaw(output),
+				}},
+			})
+			ordinal++
 		case "assistant":
 			content := root.Get("content").Str
 
@@ -527,6 +549,12 @@ func reasonixReadMeta(jsonlPath string) (startedAt, endedAt time.Time, model str
 	}
 
 	return
+}
+
+// reasonixToolResultRaw encodes a tool result string for storage.
+func reasonixToolResultRaw(output string) string {
+	quoted, _ := json.Marshal(output)
+	return string(quoted)
 }
 
 // reasonixReadMetaTimestamps reads the .jsonl.meta sidecar file
