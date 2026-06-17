@@ -329,6 +329,7 @@ func TestRegistryCompleteness(t *testing.T) {
 		AgentAntigravityCLI,
 		AgentIflow,
 		AgentWorkBuddy,
+		AgentReasonix,
 		AgentZencoder,
 		AgentGptme,
 		AgentQwenPaw,

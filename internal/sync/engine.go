@@ -835,6 +835,64 @@ func (e *Engine) classifyOnePath(
 		}
 	}
 
+	// Reasonix: <reasonixDir>/<project>/sessions/<id>/<id>.jsonl
+	//     or:   <reasonixDir>/sessions/<id>.jsonl (global)
+	//     or:   <reasonixDir>/sessions/subagents/sa_<...>.jsonl
+	for _, reasonixDir := range e.agentDirs[parser.AgentReasonix] {
+		if reasonixDir == "" {
+			continue
+		}
+		if rel, ok := isUnder(reasonixDir, path); ok {
+			if !strings.HasSuffix(path, ".jsonl") {
+				continue
+			}
+			parts := strings.Split(rel, sep)
+			baseName := filepath.Base(path)
+			stem := strings.TrimSuffix(baseName, ".jsonl")
+
+			// Global subagent: sessions/subagents/sa_<...>.jsonl
+			if len(parts) >= 2 && parts[len(parts)-2] == "subagents" &&
+				parser.IsReasonixSubagentID(stem) {
+				return parser.DiscoveredFile{
+					Path:  path,
+					Agent: parser.AgentReasonix,
+				}, true
+			}
+			// Global session: sessions/<id>.jsonl
+			if len(parts) == 1 && parser.IsReasonixSessionID(stem) {
+				return parser.DiscoveredFile{
+					Path:  path,
+					Agent: parser.AgentReasonix,
+				}, true
+			}
+			// Project session: projects/<project>/sessions/<id>/<id>.jsonl
+			if len(parts) >= 4 && parts[len(parts)-3] == "sessions" &&
+				parser.IsReasonixSessionID(stem) {
+				base := filepath.Base(reasonixDir)
+				if base == "sessions" {
+					return parser.DiscoveredFile{
+						Path:  path,
+						Agent: parser.AgentReasonix,
+					}, true
+				}
+				return parser.DiscoveredFile{
+					Path:    path,
+					Project: parts[len(parts)-4],
+					Agent:   parser.AgentReasonix,
+				}, true
+			}
+			// Subagent under project session
+			if len(parts) >= 6 && parts[len(parts)-2] == "subagents" &&
+				parser.IsReasonixSubagentID(stem) {
+				return parser.DiscoveredFile{
+					Path:    path,
+					Project: parts[len(parts)-6],
+					Agent:   parser.AgentReasonix,
+				}, true
+			}
+		}
+	}
+
 	// Amp: <ampDir>/T-*.json
 	for _, ampDir := range e.agentDirs[parser.AgentAmp] {
 		if ampDir == "" {
@@ -2132,7 +2190,7 @@ func (e *Engine) syncAllLocked(
 
 	if verbose {
 		log.Printf(
-			"discovered %d files (%d claude, %d codex, %d copilot, %d gemini, %d cursor, %d amp, %d zencoder, %d iflow, %d vscode-copilot, %d pi, %d kiro, %d zed) in %s",
+			"discovered %d files (%d claude, %d codex, %d copilot, %d gemini, %d cursor, %d amp, %d zencoder, %d iflow, %d vscode-copilot, %d pi, %d kiro, %d zed, %d workbuddy, %d reasonix) in %s",
 			len(all),
 			counts[parser.AgentClaude],
 			counts[parser.AgentCodex],
@@ -2146,6 +2204,8 @@ func (e *Engine) syncAllLocked(
 			counts[parser.AgentPi],
 			counts[parser.AgentKiro],
 			counts[parser.AgentZed],
+			counts[parser.AgentWorkBuddy],
+			counts[parser.AgentReasonix],
 			time.Since(t0).Round(time.Millisecond),
 		)
 	}
@@ -3413,6 +3473,8 @@ func (e *Engine) processFile(
 		res = e.processHermes(file, info)
 	case parser.AgentWorkBuddy:
 		res = e.processWorkBuddy(file, info)
+	case parser.AgentReasonix:
+		res = e.processReasonix(file, info)
 	case parser.AgentPositron:
 		res = e.processPositron(file, info)
 	case parser.AgentZed:
@@ -4951,6 +5013,35 @@ func (e *Engine) processWorkBuddy(
 	}
 
 	sess, msgs, err := parser.ParseWorkBuddySession(
+		file.Path, file.Project, e.machine,
+	)
+	if err != nil {
+		return processResult{err: err}
+	}
+	if sess == nil {
+		return processResult{}
+	}
+
+	hash, err := ComputeFileHash(file.Path)
+	if err == nil {
+		sess.File.Hash = hash
+	}
+
+	return processResult{
+		results: []parser.ParseResult{
+			{Session: *sess, Messages: msgs},
+		},
+	}
+}
+
+func (e *Engine) processReasonix(
+	file parser.DiscoveredFile, info os.FileInfo,
+) processResult {
+	if e.shouldSkipByPath(file.Path, info) {
+		return processResult{skip: true}
+	}
+
+	sess, msgs, err := parser.ParseReasonixSession(
 		file.Path, file.Project, e.machine,
 	)
 	if err != nil {
@@ -6856,6 +6947,19 @@ func (e *Engine) SyncSingleSessionContext(
 			}
 			parts := strings.Split(rel, string(filepath.Separator))
 			if len(parts) == 2 || len(parts) == 4 && parts[2] == "subagents" {
+				file.Project = parts[0]
+				break
+			}
+		}
+	case parser.AgentReasonix:
+		// Project sessions: projects/<project>/sessions/<id>/<id>.jsonl
+		for _, reasonixDir := range e.agentDirs[parser.AgentReasonix] {
+			rel, ok := isUnder(reasonixDir, path)
+			if !ok {
+				continue
+			}
+			parts := strings.Split(rel, string(filepath.Separator))
+			if len(parts) >= 4 && parts[1] == "sessions" {
 				file.Project = parts[0]
 				break
 			}

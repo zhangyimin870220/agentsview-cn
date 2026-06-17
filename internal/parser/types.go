@@ -47,6 +47,7 @@ const (
 	AgentZed            AgentType = "zed"
 	AgentQwenPaw        AgentType = "qwenpaw"
 	AgentGptme          AgentType = "gptme"
+	AgentReasonix       AgentType = "reasonix"
 )
 
 // AgentDef describes a supported coding agent's filesystem
@@ -446,6 +447,20 @@ var Registry = []AgentDef{
 		FileBased:      true,
 		DiscoverFunc:   DiscoverWorkBuddySessions,
 		FindSourceFunc: FindWorkBuddySourceFile,
+	},
+	{
+		Type:        AgentReasonix,
+		DisplayName: "Reasonix",
+		EnvVar:      "REASONIX_PROJECTS_DIR",
+		ConfigKey:   "reasonix_project_dirs",
+		DefaultDirs: []string{
+			"AppData/Roaming/reasonix/projects",
+			"AppData/Roaming/reasonix/sessions",
+		},
+		IDPrefix:       "reasonix:",
+		FileBased:      true,
+		DiscoverFunc:   DiscoverReasonixSessions,
+		FindSourceFunc: FindReasonixSourceFile,
 	},
 	{
 		Type:        AgentForge,
