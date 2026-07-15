@@ -35,6 +35,7 @@ var ValidAgentNames = []string{
 	"claude",
 	"codex",
 	"copilot",
+	"codebuddy",
 	"gemini",
 	"kiro",
 }
@@ -126,6 +127,8 @@ func GenerateStreamWithOptions(
 		return generateCodex(ctx, path, prompt, onLog)
 	case "copilot":
 		return generateCopilot(ctx, path, prompt, onLog)
+	case "codebuddy":
+		return generateCodeBuddy(ctx, path, prompt, onLog)
 	case "gemini":
 		return generateGemini(
 			ctx, path, prompt, onLog, opts.Agents[agent],
@@ -730,6 +733,57 @@ func parseStreamJSON(
 		return strings.Join(assistantMsgs, "\n"), nil
 	}
 	return "", nil
+}
+
+// generateCodeBuddy invokes `codebuddy -p <prompt> --output-format text -y`.
+func generateCodeBuddy(
+	ctx context.Context, path, prompt string, onLog LogFunc,
+) (Result, error) {
+	cmd := exec.CommandContext(
+		ctx, path,
+		"-p", prompt,
+		"--output-format", "text",
+		"-y",
+	)
+	cmd.Env = agentEnv()
+
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return Result{}, fmt.Errorf("create stdout pipe: %w", err)
+	}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return Result{}, fmt.Errorf("create stderr pipe: %w", err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		return Result{}, fmt.Errorf("start codebuddy: %w", err)
+	}
+
+	stderrDone := collectStreamLines(stderrPipe, "stderr", onLog)
+	stdoutBytes, readErr := io.ReadAll(stdoutPipe)
+	stderrText := <-stderrDone
+	runErr := cmd.Wait()
+
+	if readErr != nil {
+		return Result{}, fmt.Errorf("read codebuddy stdout: %w", readErr)
+	}
+
+	emitLog(onLog, "stdout", string(stdoutBytes))
+
+	if runErr != nil && ctx.Err() != nil {
+		return Result{}, fmt.Errorf("codebuddy CLI cancelled: %w", ctx.Err())
+	}
+	if runErr != nil {
+		return Result{}, fmt.Errorf("codebuddy CLI failed: %w\nstderr: %s", runErr, stderrText)
+	}
+
+	content := strings.TrimSpace(string(stdoutBytes))
+	if content == "" {
+		return Result{}, fmt.Errorf("codebuddy returned empty result")
+	}
+
+	return Result{Content: content, Agent: "codebuddy"}, nil
 }
 
 // agentBinary maps an agent name to its CLI binary name.
